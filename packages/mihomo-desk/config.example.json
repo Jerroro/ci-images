@@ -1,0 +1,9 @@
+{
+  "subscriptions": {
+    "latest": "https://example.invalid/subscriptions/latest.yaml.age",
+    "stable": "https://example.invalid/subscriptions/stable.yaml.age"
+  },
+  "mihomo_bin": "/usr/bin/mihomo",
+  "controller_url": "http://127.0.0.1:9090",
+  "require_tun": true
+}

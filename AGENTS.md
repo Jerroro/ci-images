@@ -1,19 +1,20 @@
 # ci-images Agent Guidelines
 
-Public repository that builds, smoke-tests, and publishes zero-secret container images (`ghcr.io/jerroro/{infra-ci,mihomo-ci,agent-dev}`) on `ubuntu-24.04` runners.
+Public repository that builds, smoke-tests, and publishes zero-secret container images (`ghcr.io/jerroro/{infra-ci,mihomo-ci,agent-dev}`) and Fedora `noarch` RPM packages (`mihomo-desk`) on `ubuntu-24.04` runners.
 
 ## Repository Layout
 
 - `images/{infra-ci,mihomo-ci,agent-dev}/`: `Containerfile`, provisioning scripts, and strict `.dockerignore` / `.containerignore` allowlists.
 - `locks/infra/` & `locks/mihomo/`: Mirrored public dependency lockfiles synced from downstream repositories to pre-bake offline caches.
-- `tests/test_contracts.py`: Static contract, allowlist parity, and leak checks.
-- `.github/workflows/build.yml`: Contract gate, parallel Podman builds, `--network=none --read-only` smoke tests, and GHCR publication.
+- `packages/mihomo-desk/`: Standalone Mihomo desktop manager CLI, systemd units, bundled DNF repo definition, asset manifest, Fedora `noarch` RPM spec/build script, and black-box `pytest` suite.
+- `tests/test_contracts.py`: Static contract, allowlist parity, geodata manifest parity, and leak checks.
+- `.github/workflows/{contracts,build,mihomo-desk}.yml`: Shared contract/hygiene gate, parallel Podman image builds, Fedora RPM build/`dnf upgrade` smoke tests, GHCR image publication, and GitHub Pages static DNF repo deployment.
 
 ## Verification Commands
 
 ```bash
 python3 -m unittest discover -s tests -v
-shellcheck images/*/*.sh
+shellcheck images/*/*.sh images/agent-dev/scripts/*.sh packages/mihomo-desk/*.sh
 actionlint .github/workflows/*.yml
 hadolint images/*/Containerfile
 ```

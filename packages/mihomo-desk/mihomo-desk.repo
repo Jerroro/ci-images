@@ -1,0 +1,7 @@
+[mihomo-desk]
+name=mihomo-desk RPM Repository
+baseurl=https://jerroro.github.io/ci-images/rpm/
+enabled=1
+gpgcheck=0
+repo_gpgcheck=0
+metadata_expire=300

@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh active Mihomo desktop subscription
+After=network-online.target mihomo-desk.service
+Wants=network-online.target
+ConditionPathExists=/etc/mihomo-desk/config.json
+ConditionPathExists=/etc/mihomo-desk/age.key
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/mihomo-desk refresh --if-active

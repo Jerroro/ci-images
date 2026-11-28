@@ -1,0 +1,67 @@
+name: Repository contracts
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned linters (actionlint + hadolint)
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          bin_dir="${RUNNER_TEMP}/linters"
+          mkdir -p "$bin_dir"
+
+          curl --retry 5 --retry-all-errors -fsSL \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            -o "${tmp_dir}/actionlint.tar.gz"
+          printf '%s  %s\n' \
+            "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" \
+            "${tmp_dir}/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "${tmp_dir}/actionlint.tar.gz" -C "$tmp_dir" actionlint
+          printf '%s  %s\n' \
+            "c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4" \
+            "${tmp_dir}/actionlint" | sha256sum -c -
+          install -m 0755 "${tmp_dir}/actionlint" "${bin_dir}/actionlint"
+
+          curl --retry 5 --retry-all-errors -fsSL \
+            https://github.com/hadolint/hadolint/releases/download/v2.14.0/hadolint-Linux-x86_64 \
+            -o "${tmp_dir}/hadolint"
+          printf '%s  %s\n' \
+            "6bf226944684f56c84dd014e8b979d27425c0148f61b3bd99bcc6f39e9dc5a47" \
+            "${tmp_dir}/hadolint" | sha256sum -c -
+          install -m 0755 "${tmp_dir}/hadolint" "${bin_dir}/hadolint"
+
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Lint shell scripts, workflows, and Containerfiles
+        run: |
+          set -euo pipefail
+          shellcheck --version
+          actionlint -version
+          hadolint --version
+          shellcheck \
+            images/infra-ci/provision.sh \
+            images/mihomo-ci/provision.sh \
+            images/agent-dev/build.sh \
+            images/agent-dev/scripts/*.sh \
+            packages/mihomo-desk/*.sh
+          actionlint
+          hadolint --ignore DL3008 \
+            images/infra-ci/Containerfile \
+            images/mihomo-ci/Containerfile \
+            images/agent-dev/Containerfile
+
+      - name: Run repository contract tests
+        run: python3 -m unittest discover -s tests -v
