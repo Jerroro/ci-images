@@ -1,0 +1,29 @@
+[Unit]
+Description=Mihomo standalone desktop proxy service
+After=network-online.target nftables.service iptables.service tailscaled.service mihomo.service clash-verge-service.service
+Wants=network-online.target
+Conflicts=mihomo.service clash-verge-service.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+StateDirectory=mihomo
+StateDirectoryMode=0700
+LoadCredential=age-key:/etc/mihomo-desk/age.key
+ExecStart=/usr/bin/mihomo-desk exec-service
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+
+[Install]
+WantedBy=multi-user.target

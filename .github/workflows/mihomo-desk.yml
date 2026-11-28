@@ -1,0 +1,236 @@
+name: Build and publish mihomo-desk RPM
+
+on:
+  pull_request:
+    paths:
+      - packages/mihomo-desk/**
+      - locks/mihomo/geodata.json
+      - .github/workflows/mihomo-desk.yml
+      - .github/workflows/contracts.yml
+  push:
+    branches:
+      - main
+    paths:
+      - packages/mihomo-desk/**
+      - locks/mihomo/geodata.json
+      - .github/workflows/mihomo-desk.yml
+      - .github/workflows/contracts.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mihomo-desk-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  contracts:
+    uses: ./.github/workflows/contracts.yml
+
+  build-and-test:
+    needs: [contracts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      pkg_rel: ${{ steps.meta.outputs.pkg_rel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compute package version and monotonic release number
+        id: meta
+        run: |
+          set -euo pipefail
+          version="$(awk '/^Version:[[:space:]]*/ { print $2; exit }' packages/mihomo-desk/mihomo-desk.spec)"
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "ERROR: invalid version in spec: ${version}" >&2
+            exit 1
+          fi
+          pkg_rel="$(git rev-list --count HEAD -- packages/mihomo-desk locks/mihomo/geodata.json)"
+          if [[ ! "$pkg_rel" =~ ^[1-9][0-9]*$ ]]; then
+            echo "ERROR: invalid monotonic pkg_rel from git history: ${pkg_rel}" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'pkg_rel=%s\n' "$pkg_rel" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure Podman is available
+        run: |
+          set -euo pipefail
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo -n apt-get update
+            sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              podman uidmap slirp4netns fuse-overlayfs
+          fi
+          sudo -n podman info --format 'Podman {{.Version.Version}} storage={{.Store.GraphDriverName}}'
+
+      - name: Test, build RPM, and generate static DNF repository in Fedora 44 container
+        env:
+          PKG_REL: ${{ steps.meta.outputs.pkg_rel }}
+        run: |
+          set -euo pipefail
+          dist_dir="${RUNNER_TEMP}/mihomo-desk-dist"
+          artifact_dir="${RUNNER_TEMP}/mihomo-desk-artifact"
+          site_dir="${RUNNER_TEMP}/mihomo-desk-site"
+          upgrade_repo_dir="${RUNNER_TEMP}/mihomo-desk-upgrade-repo"
+          rm -rf "$dist_dir" "$artifact_dir" "$site_dir" "$upgrade_repo_dir"
+          mkdir -p "$dist_dir" "$artifact_dir" "$site_dir/rpm/Packages" "$upgrade_repo_dir/Packages"
+
+          sudo -n podman run --rm --pull=always \
+            -e "PKG_REL=${PKG_REL}" \
+            -v "${PWD}:/src:ro" \
+            -v "${dist_dir}:/dist:rw" \
+            -v "${artifact_dir}:/artifact:rw" \
+            -v "${site_dir}:/site:rw" \
+            -v "${upgrade_repo_dir}:/upgrade-repo:rw" \
+            registry.fedoraproject.org/fedora:44 \
+            /bin/bash -euo pipefail -c '
+              dnf install -y --setopt=install_weak_deps=False \
+                python3 python3-pytest python3-devel rpm-build systemd-rpm-macros systemd createrepo_c
+
+              pytest -o cache_dir=/tmp/pytest-cache /src/packages/mihomo-desk/tests -v
+
+              # Build current release for DNF repo & workflow artifact.
+              bash /src/packages/mihomo-desk/build-rpm.sh /dist "${PKG_REL}"
+              cp -f /dist/mihomo-desk-*.noarch.rpm /site/rpm/Packages/
+              createrepo_c /site/rpm
+
+              # Add stable bootstrap copy and SHA256SUMS after createrepo_c to avoid duplicate NEVRA entries.
+              noarch_rel="$(cd /site/rpm && ls Packages/mihomo-desk-*.noarch.rpm)"
+              cp -f "/site/rpm/${noarch_rel}" /site/rpm/mihomo-desk.noarch.rpm
+              (
+                cd /site/rpm
+                sha256sum "$noarch_rel" mihomo-desk.noarch.rpm > SHA256SUMS
+              )
+              touch /site/.nojekyll
+
+              # Build self-consistent downloadable workflow artifact directory with matching SHA256SUMS.
+              cp -f /dist/mihomo-desk-*.noarch.rpm /dist/mihomo-desk-*.src.rpm /site/rpm/mihomo-desk.noarch.rpm /artifact/
+              (
+                cd /artifact
+                sha256sum mihomo-desk-*.noarch.rpm mihomo-desk-*.src.rpm mihomo-desk.noarch.rpm > SHA256SUMS
+                sha256sum -c SHA256SUMS
+              )
+
+              # Build next release (PKG_REL + 1) into isolated scratch repo for real dnf upgrade smoke test.
+              next_rel="$((PKG_REL + 1))"
+              tmp_next="$(mktemp -d)"
+              trap '\''rm -rf "$tmp_next"'\'' EXIT
+              bash /src/packages/mihomo-desk/build-rpm.sh "$tmp_next" "$next_rel"
+              cp -f "${tmp_next}"/mihomo-desk-*.noarch.rpm /upgrade-repo/Packages/
+              createrepo_c /upgrade-repo
+            '
+
+          sudo -n chown -R "$(id -u):$(id -g)" "$dist_dir" "$artifact_dir" "$site_dir" "$upgrade_repo_dir"
+
+      - name: Smoke-test RPM install, dnf upgrade, systemd units, and uninstall in clean Fedora 44 container
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          PKG_REL: ${{ steps.meta.outputs.pkg_rel }}
+        run: |
+          set -euo pipefail
+          site_dir="${RUNNER_TEMP}/mihomo-desk-site"
+          upgrade_repo_dir="${RUNNER_TEMP}/mihomo-desk-upgrade-repo"
+
+          sudo -n podman run --rm --pull=never \
+            -e "VERSION=${VERSION}" \
+            -e "PKG_REL=${PKG_REL}" \
+            -v "${site_dir}/rpm:/repo-v1:ro" \
+            -v "${upgrade_repo_dir}:/repo-v2:ro" \
+            -v "${PWD}/locks/mihomo/geodata.json:/locks/geodata.json:ro" \
+            registry.fedoraproject.org/fedora:44 \
+            /bin/bash -euo pipefail -c '
+              (cd /repo-v1 && sha256sum -c SHA256SUMS)
+
+              # 1. Fresh install via stable bootstrap RPM URL target.
+              dnf install -y /repo-v1/mihomo-desk.noarch.rpm
+              expected_v1="mihomo-desk-${VERSION}-${PKG_REL}.fc44.noarch"
+              test "$(rpm -q mihomo-desk)" = "$expected_v1"
+
+              head -n 1 /usr/bin/mihomo-desk | grep -qx "#!/usr/bin/python3 -sP"
+              /usr/bin/mihomo-desk status --json | python3 -c "import json, sys; d = json.load(sys.stdin); assert d[\"service\"][\"unit\"] == \"mihomo-desk.service\""
+
+              for d in /etc/mihomo-desk /var/lib/mihomo-desk /var/lib/mihomo; do
+                mode="$(stat -c "%a" "$d")"
+                test "$mode" = "700"
+              done
+              test -f /usr/share/mihomo-desk/assets.json
+              test -f /usr/share/mihomo-desk/config.example.json
+              python3 -c "import json; a = json.load(open(\"/usr/share/mihomo-desk/assets.json\", encoding=\"utf-8\")); l = json.load(open(\"/locks/geodata.json\", encoding=\"utf-8\")); assert a[\"geodata\"] == {\"file\": l[\"file\"], \"url\": l[\"url\"], \"sha256\": l[\"sha256\"]}, a; assert a[\"webui\"][\"name\"] == \"zashboard\""
+              grep -qx "baseurl=https://jerroro.github.io/ci-images/rpm/" /etc/yum.repos.d/mihomo-desk.repo
+
+              systemd-analyze verify --recursive-errors=no \
+                /usr/lib/systemd/system/mihomo-desk.service \
+                /usr/lib/systemd/system/mihomo-desk-refresh.service \
+                /usr/lib/systemd/system/mihomo-desk-refresh.timer
+
+              for unit in mihomo-desk.service mihomo-desk-refresh.timer; do
+                state="$(systemctl is-enabled "$unit" || true)"
+                test "$state" = "disabled"
+              done
+
+              # 2. Real dnf upgrade via bundled /etc/yum.repos.d/mihomo-desk.repo pointed at local createrepo_c dir.
+              sed -i "s|^baseurl=.*|baseurl=file:///repo-v2/|" /etc/yum.repos.d/mihomo-desk.repo
+              dnf upgrade -y --disablerepo="*" --enablerepo="mihomo-desk"
+              expected_v2="mihomo-desk-${VERSION}-$((PKG_REL + 1)).fc44.noarch"
+              test "$(rpm -q mihomo-desk)" = "$expected_v2"
+
+              # %config(noreplace) preserves local repo edits and %systemd_postun keeps units disabled/stopped.
+              grep -qx "baseurl=file:///repo-v2/" /etc/yum.repos.d/mihomo-desk.repo
+              for d in /etc/mihomo-desk /var/lib/mihomo-desk /var/lib/mihomo; do
+                mode="$(stat -c "%a" "$d")"
+                test "$mode" = "700"
+              done
+              for unit in mihomo-desk.service mihomo-desk-refresh.timer; do
+                state="$(systemctl is-enabled "$unit" || true)"
+                test "$state" = "disabled"
+              done
+              systemd-analyze verify --recursive-errors=no \
+                /usr/lib/systemd/system/mihomo-desk.service \
+                /usr/lib/systemd/system/mihomo-desk-refresh.service \
+                /usr/lib/systemd/system/mihomo-desk-refresh.timer
+              /usr/bin/mihomo-desk status --json >/dev/null
+
+              # 3. Clean uninstall.
+              dnf remove -y mihomo-desk
+              test ! -e /usr/bin/mihomo-desk
+              test ! -e /usr/lib/systemd/system/mihomo-desk.service
+              test ! -e /usr/lib/systemd/system/mihomo-desk-refresh.service
+              test ! -e /usr/lib/systemd/system/mihomo-desk-refresh.timer
+            '
+
+      - name: Upload RPM workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mihomo-desk-rpm-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.pkg_rel }}
+          path: ${{ runner.temp }}/mihomo-desk-artifact/*
+          if-no-files-found: error
+
+      - name: Upload GitHub Pages DNF repository artifact
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/mihomo-desk-site
+
+  deploy-pages:
+    needs: [contracts, build-and-test]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy static DNF repository to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

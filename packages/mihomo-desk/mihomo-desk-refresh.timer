@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic Mihomo desktop subscription refresh
+
+[Timer]
+OnBootSec=5m
+OnUnitActiveSec=6h
+RandomizedDelaySec=15m
+Unit=mihomo-desk-refresh.service
+
+[Install]
+WantedBy=timers.target

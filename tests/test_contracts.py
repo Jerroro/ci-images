@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
 import unittest
@@ -56,7 +57,7 @@ def _iter_repo_files() -> list[Path]:
     return [
         path
         for path in sorted(REPO_ROOT.rglob("*"))
-        if path.is_file() and not {".git", "__pycache__"}.intersection(path.relative_to(REPO_ROOT).parts)
+        if path.is_file() and not {".git", "__pycache__", ".pytest_cache"}.intersection(path.relative_to(REPO_ROOT).parts)
     ]
 
 
@@ -121,6 +122,22 @@ class RepositoryContractTests(unittest.TestCase):
             rel = str(path.relative_to(REPO_ROOT))
             violations.extend(_scan_text_for_hygiene_violations(rel, path.read_text(encoding="utf-8")))
         self.assertEqual(violations, [], "Public-repo hygiene violations:\n" + "\n".join(violations))
+
+    def test_mihomo_desk_assets_uses_geodata_lock_as_single_source_of_truth(self) -> None:
+        locked = json.loads((REPO_ROOT / "locks/mihomo/geodata.json").read_text(encoding="utf-8"))
+        assets = json.loads((REPO_ROOT / "packages/mihomo-desk/assets.json").read_text(encoding="utf-8"))
+        self.assertNotIn(
+            "geodata",
+            assets,
+            "packages/mihomo-desk/assets.json must not duplicate locks/mihomo/geodata.json",
+        )
+        self.assertEqual(locked.get("file"), "Country.mmdb")
+        self.assertTrue(isinstance(locked.get("url"), str) and locked["url"].startswith("https://"))
+        self.assertRegex(str(locked.get("sha256", "")), r"^[0-9a-f]{64}$")
+        webui = assets.get("webui")
+        self.assertIsInstance(webui, dict)
+        self.assertTrue(isinstance(webui.get("url"), str) and webui["url"].startswith("https://"))
+        self.assertRegex(str(webui.get("sha256", "")), r"^[0-9a-f]{64}$")
 
 
 if __name__ == "__main__":
