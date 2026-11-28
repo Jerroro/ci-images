@@ -15,34 +15,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install pinned linters (actionlint + hadolint)
+      - name: Install pinned linters from official images
+        env:
+          ACTIONLINT_IMAGE: docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          HADOLINT_IMAGE: ghcr.io/hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e
         run: |
           set -euo pipefail
-          tmp_dir="$(mktemp -d)"
-          trap 'rm -rf "$tmp_dir"' EXIT
           bin_dir="${RUNNER_TEMP}/linters"
           mkdir -p "$bin_dir"
-
-          curl --retry 5 --retry-all-errors -fsSL \
-            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
-            -o "${tmp_dir}/actionlint.tar.gz"
-          printf '%s  %s\n' \
-            "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" \
-            "${tmp_dir}/actionlint.tar.gz" | sha256sum -c -
-          tar -xzf "${tmp_dir}/actionlint.tar.gz" -C "$tmp_dir" actionlint
-          printf '%s  %s\n' \
-            "c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4" \
-            "${tmp_dir}/actionlint" | sha256sum -c -
-          install -m 0755 "${tmp_dir}/actionlint" "${bin_dir}/actionlint"
-
-          curl --retry 5 --retry-all-errors -fsSL \
-            https://github.com/hadolint/hadolint/releases/download/v2.14.0/hadolint-Linux-x86_64 \
-            -o "${tmp_dir}/hadolint"
-          printf '%s  %s\n' \
-            "6bf226944684f56c84dd014e8b979d27425c0148f61b3bd99bcc6f39e9dc5a47" \
-            "${tmp_dir}/hadolint" | sha256sum -c -
-          install -m 0755 "${tmp_dir}/hadolint" "${bin_dir}/hadolint"
-
+          al_cid="$(docker create "$ACTIONLINT_IMAGE")"
+          hl_cid="$(docker create "$HADOLINT_IMAGE")"
+          trap 'docker rm -f "$al_cid" "$hl_cid" >/dev/null 2>&1 || true' EXIT
+          docker cp "${al_cid}:/usr/local/bin/actionlint" "${bin_dir}/actionlint"
+          docker cp "${hl_cid}:/bin/hadolint" "${bin_dir}/hadolint"
+          chmod 0755 "${bin_dir}/actionlint" "${bin_dir}/hadolint"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
 
       - name: Lint shell scripts, workflows, and Containerfiles

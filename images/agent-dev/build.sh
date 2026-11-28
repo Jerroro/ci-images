@@ -49,12 +49,13 @@ podman build --pull=always "${cache_args[@]}" --layers \
     2>&1 | tee "$attempt/build.log"
 iid=$(< "$attempt/image.id")
 podman image inspect "$iid" > "$attempt/image-inspect.json"
-podman image inspect \
-    docker.io/library/ubuntu:24.04 \
-    docker.io/library/python:3-slim-bookworm \
-    docker.io/library/node:current-bookworm-slim \
-    docker.io/library/golang:bookworm \
-    docker.io/library/rust:slim-bookworm > "$attempt/base-images.json"
+mapfile -t base_images < <(
+    awk '
+        /^ARG [A-Z0-9_]+_IMAGE=/ { sub(/^ARG [A-Z0-9_]+_IMAGE=/, ""); print }
+        /^FROM [^$][^[:space:]]+/ { print $2 }
+    ' "$context/Containerfile"
+)
+podman image inspect "${base_images[@]}" > "$attempt/base-images.json"
 (cd "$context" && sha256sum -c "$attempt/source-sha256.txt") > "$attempt/source-integrity.log"
 
 # No authentication, host mounts, published ports, or network access.

@@ -1,10 +1,13 @@
-# Mutable stable tags are intentionally refreshed by build.sh. Each successful
-# candidate records its resulting image ID and actual software versions.
-ARG BASE_IMAGE=docker.io/library/ubuntu:24.04
-ARG PYTHON_IMAGE=docker.io/library/python:3-slim-bookworm
-ARG NODE_IMAGE=docker.io/library/node:current-bookworm-slim
-ARG GO_IMAGE=docker.io/library/golang:bookworm
-ARG RUST_IMAGE=docker.io/library/rust:slim-bookworm
+# Base and linter images are pinned by @sha256 and refreshed by Renovate.
+# Each candidate records its resulting image ID and actual software versions.
+ARG BASE_IMAGE=docker.io/library/ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+ARG PYTHON_IMAGE=docker.io/library/python:3-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c
+ARG NODE_IMAGE=docker.io/library/node:current-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
+ARG GO_IMAGE=docker.io/library/golang:bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+ARG RUST_IMAGE=docker.io/library/rust:slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
+
+FROM docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 AS actionlint-bin
+FROM ghcr.io/hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e AS hadolint-bin
 
 FROM ${NODE_IMAGE} AS node-tools
 # Programs live outside user state. Explicitly allow only the known lifecycle
@@ -103,42 +106,15 @@ RUN mkdir -p /tmp/antigravity-install \
         --dir /opt/antigravity/bin \
     && rm -rf /tmp/antigravity-install
 
-# Pin standalone workflow and Containerfile linters by upstream archive/binary SHA-256.
-RUN set -eu; \
-    mkdir -p /tmp/linters; \
-    case "$(uname -m)" in \
-        x86_64) \
-            al_arch="amd64"; \
-            al_sha="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"; \
-            hl_asset="hadolint-Linux-x86_64"; \
-            hl_sha="6bf226944684f56c84dd014e8b979d27425c0148f61b3bd99bcc6f39e9dc5a47" ;; \
-        aarch64) \
-            al_arch="arm64"; \
-            al_sha="325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"; \
-            hl_asset="hadolint-Linux-arm64"; \
-            hl_sha="331f1d3511b84a4f1e3d18d52fec284723e4019552f4f47b19322a53ce9a40ed" ;; \
-        *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
-    esac; \
-    curl --retry 5 --retry-all-errors -fsSL \
-        "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_${al_arch}.tar.gz" \
-        -o /tmp/linters/actionlint.tar.gz; \
-    curl --retry 5 --retry-all-errors -fsSL \
-        "https://github.com/hadolint/hadolint/releases/download/v2.14.0/${hl_asset}" \
-        -o /tmp/linters/hadolint; \
-    printf '%s  %s\n%s  %s\n' \
-        "$al_sha" /tmp/linters/actionlint.tar.gz \
-        "$hl_sha" /tmp/linters/hadolint > /tmp/linters/SHA256SUMS; \
-    sha256sum -c /tmp/linters/SHA256SUMS; \
-    tar -xzf /tmp/linters/actionlint.tar.gz -C /tmp/linters actionlint; \
-    install -m 0755 /tmp/linters/actionlint /usr/local/bin/actionlint; \
-    install -m 0755 /tmp/linters/hadolint /usr/local/bin/hadolint; \
-    rm -rf /tmp/linters
+# Copy static workflow and Containerfile linters from digest-pinned upstream images.
+COPY --from=actionlint-bin /usr/local/bin/actionlint /usr/local/bin/actionlint
+COPY --from=hadolint-bin /bin/hadolint /usr/local/bin/hadolint
 
 COPY scripts/ /usr/local/libexec/agent-container/
 COPY sshd_config /etc/ssh/sshd_config
 # Generate profile/PAM environment AND default-PATH wrappers. Wrappers are
 # needed even with UsePAM=no or a host-mounted sshd_config that ignores ENV.
-RUN chmod 0755 /usr/local/libexec/agent-container/*.sh \
+RUN chmod 0755 /usr/local/bin/actionlint /usr/local/bin/hadolint /usr/local/libexec/agent-container/*.sh \
     && python /usr/local/libexec/agent-container/configure-environment.py \
     && mkdir -p /tmp/version-check-home \
     && HOME=/tmp/version-check-home \

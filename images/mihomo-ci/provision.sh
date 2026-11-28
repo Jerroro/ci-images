@@ -1,30 +1,11 @@
 #!/usr/bin/env bash
-# Authoritative CI tool & public GeoIP provisioner for the mihomo-ci runner image.
+# Authoritative CI runtime & public GeoIP provisioner for the mihomo-ci runner image.
+# Static CLI binaries (uv, mihomo, sops, actionlint) are injected via multi-stage image digests.
 set -euo pipefail
 umask 022
 
-UV_VERSION="0.9.5"
-UV_TAR_URL="https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
-UV_TAR_SHA256="2cf10babba653310606f8b49876cfb679928669e7ddaa1fb41fb00ce73e64f66"
-UV_BIN_SHA256="d3dc3ca8e29337dd602a9a4df9e6edb15ebc52aed91461debeedb96939dc4ce0"
-
 PYTHON_SERIES="3.14"
 UV_PYTHON_ROOT="/usr/local/share/uv/python"
-
-MIHOMO_VERSION="v1.19.33"
-MIHOMO_GZ_URL="https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/mihomo-linux-amd64-v1-${MIHOMO_VERSION}.gz"
-MIHOMO_GZ_SHA256="8ec92e7b2fdc6b853ba00156bab7e4e965c8b0d843b8c4ac8ab98795f02ad524"
-MIHOMO_BIN_SHA256="19cbe7ba1523a92ed2d0a30716ea093de57db05b7844db23de2b9c21fd7a1afa"
-
-SOPS_VERSION="v3.11.0"
-SOPS_URL="https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
-SOPS_BIN_SHA256="775f1384d55decfad228e7196a3f683791914f92a473f78fc47700531c29dfef"
-
-ACTIONLINT_VERSION="v1.7.12"
-ACTIONLINT_TAR_URL="https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz"
-ACTIONLINT_TAR_SHA256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-ACTIONLINT_BIN_SHA256="c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4"
-
 INSTALL_BIN_DIR="/usr/local/bin"
 GEODATA_DIR="/usr/share/mihomo-config/geodata"
 
@@ -102,6 +83,13 @@ fi
 
 export SSL_CERT_FILE="/etc/ssl/certs/ca-certificates.crt"
 
+for bin in uv mihomo sops actionlint; do
+  if [[ ! -x "${INSTALL_BIN_DIR}/${bin}" ]]; then
+    echo "ERROR: Missing preinstalled ${bin} binary in ${INSTALL_BIN_DIR}" >&2
+    exit 1
+  fi
+done
+
 tmp_dir=""
 ensure_tmp() {
   if [[ -z "$tmp_dir" ]]; then
@@ -109,21 +97,6 @@ ensure_tmp() {
     trap '[[ -n "${tmp_dir:-}" ]] && rm -rf "$tmp_dir"' EXIT
   fi
 }
-
-if ! check_sha256 "${INSTALL_BIN_DIR}/uv" "$UV_BIN_SHA256"; then
-  ensure_tmp
-  fetch_file "$UV_TAR_URL" "$tmp_dir/uv.tar.gz"
-  check_sha256 "$tmp_dir/uv.tar.gz" "$UV_TAR_SHA256" || {
-    echo "ERROR: uv archive SHA-256 mismatch" >&2
-    exit 1
-  }
-  tar -xzf "$tmp_dir/uv.tar.gz" -C "$tmp_dir"
-  check_sha256 "$tmp_dir/uv-x86_64-unknown-linux-gnu/uv" "$UV_BIN_SHA256" || {
-    echo "ERROR: extracted uv binary SHA-256 mismatch" >&2
-    exit 1
-  }
-  as_root install -D -m 0755 "$tmp_dir/uv-x86_64-unknown-linux-gnu/uv" "${INSTALL_BIN_DIR}/uv"
-fi
 
 if ! (command -v python3.14 >/dev/null 2>&1 && python3.14 -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 14) else 1)' 2>/dev/null); then
   as_root install -d -m 0755 "$UV_PYTHON_ROOT"
@@ -141,46 +114,6 @@ if ! (command -v python3.14 >/dev/null 2>&1 && python3.14 -c 'import sys; raise 
     exit 1
   }
   as_root ln -sf "$py314" "${INSTALL_BIN_DIR}/python3.14"
-fi
-
-if ! check_sha256 "${INSTALL_BIN_DIR}/mihomo" "$MIHOMO_BIN_SHA256"; then
-  ensure_tmp
-  fetch_file "$MIHOMO_GZ_URL" "$tmp_dir/mihomo.gz"
-  check_sha256 "$tmp_dir/mihomo.gz" "$MIHOMO_GZ_SHA256" || {
-    echo "ERROR: mihomo archive SHA-256 mismatch" >&2
-    exit 1
-  }
-  gzip -dc "$tmp_dir/mihomo.gz" > "$tmp_dir/mihomo"
-  check_sha256 "$tmp_dir/mihomo" "$MIHOMO_BIN_SHA256" || {
-    echo "ERROR: uncompressed mihomo binary SHA-256 mismatch" >&2
-    exit 1
-  }
-  as_root install -D -m 0755 "$tmp_dir/mihomo" "${INSTALL_BIN_DIR}/mihomo"
-fi
-
-if ! check_sha256 "${INSTALL_BIN_DIR}/sops" "$SOPS_BIN_SHA256"; then
-  ensure_tmp
-  fetch_file "$SOPS_URL" "$tmp_dir/sops"
-  check_sha256 "$tmp_dir/sops" "$SOPS_BIN_SHA256" || {
-    echo "ERROR: sops binary SHA-256 mismatch" >&2
-    exit 1
-  }
-  as_root install -D -m 0755 "$tmp_dir/sops" "${INSTALL_BIN_DIR}/sops"
-fi
-
-if ! check_sha256 "${INSTALL_BIN_DIR}/actionlint" "$ACTIONLINT_BIN_SHA256"; then
-  ensure_tmp
-  fetch_file "$ACTIONLINT_TAR_URL" "$tmp_dir/actionlint.tar.gz"
-  check_sha256 "$tmp_dir/actionlint.tar.gz" "$ACTIONLINT_TAR_SHA256" || {
-    echo "ERROR: actionlint archive SHA-256 mismatch" >&2
-    exit 1
-  }
-  tar -xzf "$tmp_dir/actionlint.tar.gz" -C "$tmp_dir" actionlint
-  check_sha256 "$tmp_dir/actionlint" "$ACTIONLINT_BIN_SHA256" || {
-    echo "ERROR: extracted actionlint binary SHA-256 mismatch" >&2
-    exit 1
-  }
-  as_root install -D -m 0755 "$tmp_dir/actionlint" "${INSTALL_BIN_DIR}/actionlint"
 fi
 
 if [[ "${SKIP_GEODATA:-0}" != "1" ]]; then

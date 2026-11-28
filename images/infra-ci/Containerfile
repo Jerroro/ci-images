@@ -1,13 +1,18 @@
+FROM docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 AS actionlint-bin
+
 FROM ghcr.io/actions/actions-runner:2.338.2@sha256:4037925f16bd0626196684aff1853dabd242675c82efe08f0a2d376694738d19
 
 ARG APT_MIRROR=""
 ARG NIX_SUBSTITUTERS="https://cache.nixos.org"
 USER root
+COPY --from=actionlint-bin /usr/local/bin/actionlint /usr/local/bin/actionlint
 # hadolint ignore=DL3022
 COPY --from=setup provision.sh /usr/local/libexec/infra-ci/provision.sh
 # hadolint ignore=DL3022
 COPY --from=lock flake.lock /usr/local/share/infra-ci/flake.lock
 RUN set -eu; \
+    chown root:root /usr/local/bin/actionlint; \
+    chmod 0755 /usr/local/bin/actionlint; \
     chown -R root:root /usr/local/libexec/infra-ci /usr/local/share/infra-ci; \
     chmod 0755 /usr/local/libexec/infra-ci/provision.sh; \
     chmod 0644 /usr/local/share/infra-ci/flake.lock; \
@@ -50,7 +55,7 @@ RUN set -eu; \
       > /etc/nix/nix.conf; \
     chmod 0644 /etc/nix/nix.conf
 
-# Pre-bake single-user Nix 2.36.0 + public flake.lock upstream closure owned by runner (1001:1001).
+# Pre-bake single-user Nix + public flake.lock upstream closure owned by runner (1001:1001).
 # No checkout, GitHub token, host store, or private repository files belong in this image.
 USER runner
 ENV PATH="/nix/var/nix/profiles/infra-ci/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
