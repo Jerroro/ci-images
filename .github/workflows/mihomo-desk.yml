@@ -32,6 +32,8 @@ jobs:
     needs: [contracts]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      FEDORA_IMAGE: registry.fedoraproject.org/fedora:44@sha256:c1e457a3c398b0d7b12d060ad86ad52bab714a17faecc907deb1262fb2b72d98
     outputs:
       version: ${{ steps.meta.outputs.version }}
       pkg_rel: ${{ steps.meta.outputs.pkg_rel }}
@@ -87,7 +89,7 @@ jobs:
             -v "${artifact_dir}:/artifact:rw" \
             -v "${site_dir}:/site:rw" \
             -v "${upgrade_repo_dir}:/upgrade-repo:rw" \
-            registry.fedoraproject.org/fedora:44 \
+            "$FEDORA_IMAGE" \
             /bin/bash -euo pipefail -c '
               dnf install -y --setopt=install_weak_deps=False \
                 python3 python3-pytest python3-devel rpm-build systemd-rpm-macros systemd createrepo_c
@@ -142,7 +144,7 @@ jobs:
             -v "${site_dir}/rpm:/repo-v1:ro" \
             -v "${upgrade_repo_dir}:/repo-v2:ro" \
             -v "${PWD}/locks/mihomo/geodata.json:/locks/geodata.json:ro" \
-            registry.fedoraproject.org/fedora:44 \
+            "$FEDORA_IMAGE" \
             /bin/bash -euo pipefail -c '
               (cd /repo-v1 && sha256sum -c SHA256SUMS)
 

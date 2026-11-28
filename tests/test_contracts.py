@@ -36,6 +36,25 @@ SOURCE_LABEL_RE = re.compile(r"org\.opencontainers\.image\.source=([^\s\"']+)")
 PINNED_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*@sha256:[0-9a-f]{64}$")
 ARG_DEF_RE = re.compile(r"^ARG\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$")
 FROM_RE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?$", re.IGNORECASE)
+GITHUB_RELEASE_DOWNLOAD_RE = re.compile(
+    r"https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/\S+",
+    re.IGNORECASE,
+)
+CONTAINER_CMD_RE = re.compile(
+    r"(?:^|[;&|(\s])(?:sudo\s+(?:-\S+\s+)*)?(?:docker|podman)\s+(?:container\s+|image\s+)?(?:run|create|pull)\b(.*)$"
+)
+SHELL_TOKEN_RE = re.compile(r"""(?:"[^"]*"|'[^']*'|[^\s"';&|)]+)+""")
+CONTAINER_VALUE_FLAGS = frozenset({
+    "-e", "--env", "--env-file", "-v", "--volume", "--mount", "--tmpfs",
+    "-u", "--user", "-w", "--workdir", "--entrypoint", "--name",
+    "--network", "--net", "--pull", "--cgroups", "--cgroupns",
+    "--uts", "--ipc", "--pid", "--platform", "-l", "--label",
+    "--security-opt", "--cap-add", "--cap-drop", "--device",
+    "-p", "--publish", "--expose", "-h", "--hostname", "--add-host",
+    "--dns", "--log-driver", "--log-opt", "-m", "--memory", "--cpus",
+    "--shm-size", "--ulimit", "--restart", "--cidfile", "--group-add",
+    "--authfile", "--arch", "--os", "--variant",
+})
 FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("RFC1918 10.x IPv4", re.compile(r"\b10\.(?:\d{1,3}\.){2}\d{1,3}\b")),
     ("RFC1918 192.168.x IPv4", re.compile(r"\b192\.168\.\d{1,3}\.\d{1,3}\b")),
@@ -79,6 +98,34 @@ def _scan_text_for_hygiene_violations(rel: str, text: str) -> list[str]:
             line_no = text.count("\n", 0, match.start()) + 1
             violations.append(f"{rel}:{line_no}: non-canonical org.opencontainers.image.source label")
     return violations
+
+
+def _extract_container_command_images(text: str) -> list[str]:
+    joined = re.sub(r"\\\r?\n", " ", text)
+    images: list[str] = []
+    for raw_line in joined.splitlines():
+        if raw_line.lstrip().startswith("#"):
+            continue
+        match = CONTAINER_CMD_RE.search(raw_line)
+        if not match:
+            continue
+        tokens = SHELL_TOKEN_RE.findall(match.group(1))
+        skip_next = False
+        end_of_opts = False
+        for tok in tokens:
+            if skip_next:
+                skip_next = False
+                continue
+            if not end_of_opts and tok == "--":
+                end_of_opts = True
+                continue
+            if not end_of_opts and tok.startswith("-"):
+                if tok in CONTAINER_VALUE_FLAGS:
+                    skip_next = True
+                continue
+            images.append(tok.strip("\"'"))
+            break
+    return images
 
 
 class RepositoryContractTests(unittest.TestCase):
@@ -153,6 +200,46 @@ class RepositoryContractTests(unittest.TestCase):
                     any(pin in m.group(0) and m.groupdict().get("currentDigest") == "sha256:" + pin.rsplit("@sha256:", 1)[1] for rx in custom_res for m in rx.finditer(text)),
                     f"{wf_path.name}: workflow image {pin!r} is not matched by renovate.json customManagers",
                 )
+
+    def test_workflow_container_commands_use_tracked_image_variables(self) -> None:
+        self.assertEqual(
+            _extract_container_command_images(
+                'sudo -n podman run --rm --pull=always \\\n  -e "A=1" -v "${PWD}:/src:ro" \\\n  registry.fedoraproject.org/fedora:44 /bin/bash\n'
+                'al_cid="$(docker create "$ACTIONLINT_IMAGE")"\n'
+            ),
+            ["registry.fedoraproject.org/fedora:44", "$ACTIONLINT_IMAGE"],
+        )
+        env_var_def_re = re.compile(r"^\s*([A-Z0-9_]+_IMAGE):\s*\S+", re.MULTILINE)
+        image_var_ref_re = re.compile(r"^\$\{?([A-Z0-9_]+_IMAGE)\}?$")
+        for wf_path in sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml")):
+            text = wf_path.read_text(encoding="utf-8")
+            defined_vars = set(env_var_def_re.findall(text))
+            for img_arg in _extract_container_command_images(text):
+                self.assertTrue(
+                    img_arg.startswith("$"),
+                    f"{wf_path.name}: inline container image {img_arg!r} forbidden; bind via a Renovate-tracked *_IMAGE env var",
+                )
+                if var_match := image_var_ref_re.match(img_arg):
+                    self.assertIn(
+                        var_match.group(1),
+                        defined_vars,
+                        f"{wf_path.name}: container image variable {img_arg!r} is not declared in workflow env",
+                    )
+
+    def test_images_and_workflows_forbid_ad_hoc_github_release_downloads(self) -> None:
+        self.assertIsNotNone(
+            GITHUB_RELEASE_DOWNLOAD_RE.search("curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.12/a.tar.gz")
+        )
+        violations: list[str] = []
+        for subdir in ("images", ".github/workflows"):
+            for path in sorted((REPO_ROOT / subdir).rglob("*")):
+                if not path.is_file():
+                    continue
+                rel = path.relative_to(REPO_ROOT)
+                for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                    if GITHUB_RELEASE_DOWNLOAD_RE.search(line):
+                        violations.append(f"{rel}:{line_no}: ad-hoc GitHub release download URL; use multi-stage image @sha256 instead")
+        self.assertEqual(violations, [], "Ad-hoc GitHub release downloads found:\n" + "\n".join(violations))
 
     def test_home_path_allowlist_rejects_suffixed_usernames_without_echoing_matches(self) -> None:
         self.assertEqual(_scan_text_for_hygiene_violations("ok.txt", "/home/runner/run.sh /home/dev/work"), [])
