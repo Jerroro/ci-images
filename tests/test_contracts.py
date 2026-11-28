@@ -33,6 +33,9 @@ EXPECTED_IGNORE_RULES: dict[str, list[str]] = {
 HOME_PATH_RE = re.compile(r"/home/([A-Za-z0-9._-]+)")
 ALLOWED_HOME_USERS = frozenset({"runner", "dev"})
 SOURCE_LABEL_RE = re.compile(r"org\.opencontainers\.image\.source=([^\s\"']+)")
+PINNED_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*@sha256:[0-9a-f]{64}$")
+ARG_DEF_RE = re.compile(r"^ARG\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$")
+FROM_RE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?$", re.IGNORECASE)
 FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("RFC1918 10.x IPv4", re.compile(r"\b10\.(?:\d{1,3}\.){2}\d{1,3}\b")),
     ("RFC1918 192.168.x IPv4", re.compile(r"\b192\.168\.\d{1,3}\.\d{1,3}\b")),
@@ -101,6 +104,55 @@ class RepositoryContractTests(unittest.TestCase):
     def test_containerfiles_forbid_heredocs_for_buildah_133_parity(self) -> None:
         for path in CONTAINERFILES:
             self.assertNotIn("<<", path.read_text(encoding="utf-8"), f"Dockerfile heredoc forbidden in {path}")
+
+    def test_containerfile_external_images_pin_immutable_sha256_digests(self) -> None:
+        for path in CONTAINERFILES:
+            rel = path.relative_to(REPO_ROOT)
+            global_args: dict[str, str] = {}
+            stages: set[str] = {"scratch"}
+            seen_from = False
+            for line_no, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if not seen_from and (arg_match := ARG_DEF_RE.match(line)):
+                    name, val = arg_match.group(1), (arg_match.group(2) or "").strip().strip("\"'")
+                    global_args[name] = val
+                    continue
+                if from_match := FROM_RE.match(line):
+                    seen_from = True
+                    ref, alias = from_match.group(1), from_match.group(2)
+                    if ref.startswith("${") and ref.endswith("}"):
+                        arg_name = ref[2:-1]
+                        self.assertIn(arg_name, global_args, f"{rel}:{line_no}: unresolved global ARG {ref}")
+                        ref = global_args[arg_name]
+                    if ref.lower() not in stages:
+                        self.assertRegex(
+                            ref,
+                            PINNED_IMAGE_RE,
+                            f"{rel}:{line_no}: external image must pin tag@sha256:<64-hex>, got {ref!r}",
+                        )
+                    if alias:
+                        stages.add(alias.lower())
+
+    def test_renovate_ignores_mirrored_locks_and_tracks_workflow_image_pins(self) -> None:
+        cfg = json.loads((REPO_ROOT / "renovate.json").read_text(encoding="utf-8"))
+        self.assertIn("locks/**", cfg.get("ignorePaths", []))
+        custom_res = [
+            re.compile(re.sub(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>", r"(?P<\1>", pat))
+            for mgr in cfg.get("customManagers", [])
+            for pat in mgr.get("matchStrings", [])
+        ]
+        env_img_re = re.compile(r"^\s*[A-Z0-9_]+_IMAGE:\s*['\"]?(\S+?)['\"]?\s*$", re.MULTILINE)
+        for wf_path in sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml")):
+            text = wf_path.read_text(encoding="utf-8")
+            pins = env_img_re.findall(text)
+            for pin in pins:
+                self.assertRegex(pin, PINNED_IMAGE_RE, f"{wf_path.name}: unpinned workflow image {pin!r}")
+                self.assertTrue(
+                    any(pin in m.group(0) and m.groupdict().get("currentDigest") == "sha256:" + pin.rsplit("@sha256:", 1)[1] for rx in custom_res for m in rx.finditer(text)),
+                    f"{wf_path.name}: workflow image {pin!r} is not matched by renovate.json customManagers",
+                )
 
     def test_home_path_allowlist_rejects_suffixed_usernames_without_echoing_matches(self) -> None:
         self.assertEqual(_scan_text_for_hygiene_violations("ok.txt", "/home/runner/run.sh /home/dev/work"), [])
