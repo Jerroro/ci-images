@@ -469,7 +469,7 @@ def test_pre_cutover_stage_live_switch_unchanged_and_offline_zero_leak(tmp_path:
         assert json.loads(res.stdout) == {"restarted": False, "result": "skipped_inactive"}
         assert not (sb.state_dir / "active.yaml.age").exists()
 
-        # 1. Service inactive: refresh stages without restarting (never triggers Conflicts=clash-verge-service).
+        # 1. Service inactive: refresh stages without restarting.
         res = sb.run_cli("refresh")
         assert res.returncode == 0, res.stderr
         assert json.loads(res.stdout)["result"] == "staged"
