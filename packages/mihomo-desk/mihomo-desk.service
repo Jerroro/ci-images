@@ -1,8 +1,8 @@
 [Unit]
 Description=Mihomo standalone desktop proxy service
-After=network-online.target nftables.service iptables.service tailscaled.service mihomo.service clash-verge-service.service
+After=network-online.target nftables.service iptables.service tailscaled.service mihomo.service
 Wants=network-online.target
-Conflicts=mihomo.service clash-verge-service.service
+Conflicts=mihomo.service
 
 [Service]
 Type=simple
