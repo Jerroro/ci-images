@@ -119,6 +119,15 @@ RUN set -eu; \
       '  };' \
       '  outputs = { self, nixpkgs, clan-core, sops-nix }:' \
       '    let' \
+      '      mkMediaShell = system:' \
+      '        let pkgs = import nixpkgs { inherit system; };' \
+      '        in pkgs.mkShellNoCC {' \
+      '          packages = with pkgs; [ python314 uv ffmpeg fontconfig shellcheck actionlint ];' \
+      '          FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.noto-fonts-cjk-sans ]; };' \
+      '          UV_PYTHON = "${pkgs.python314}/bin/python3.14";' \
+      '          UV_PYTHON_DOWNLOADS = "never";' \
+      '          UV_LINK_MODE = "copy";' \
+      '        };' \
       '      mkSeed = system:' \
       '        let' \
       '          pkgs = import nixpkgs { inherit system; };' \
@@ -162,6 +171,8 @@ RUN set -eu; \
       '          "${pkgs.actionlint}"' \
       '        ]);' \
       '    in {' \
+      '      devShells.x86_64-linux.default = mkMediaShell "x86_64-linux";' \
+      '      devShells.aarch64-linux.default = mkMediaShell "aarch64-linux";' \
       '      packages.x86_64-linux.seed = mkSeed "x86_64-linux";' \
       '      packages.aarch64-linux.seed = mkSeed "aarch64-linux";' \
       '    };' \
@@ -170,5 +181,9 @@ RUN set -eu; \
     /nix/var/nix/profiles/infra-ci/bin/nix build --no-write-lock-file \
       --out-link /nix/var/nix/gcroots/infra-ci-seed \
       "path:${seed_dir}#seed"; \
+    nix develop --no-write-lock-file \
+      --profile /nix/var/nix/profiles/infra-ci-media "path:${seed_dir}" --command true; \
+    nix develop --offline --no-write-lock-file "path:${seed_dir}" \
+      --command bash -euo pipefail -c 'ffmpeg -version >/dev/null; uv --version; fc-match "Noto Sans CJK JP"'; \
     python3 -c 'import sqlite3; c = sqlite3.connect("/nix/var/nix/db/db.sqlite"); row = c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone(); assert row and row[0] == 0 and row[2] == row[1], row; mode = c.execute("PRAGMA journal_mode=DELETE").fetchone(); assert mode and mode[0].lower() == "delete", mode; c.close()'; \
     rm -rf "$HOME/.cache/nix"
