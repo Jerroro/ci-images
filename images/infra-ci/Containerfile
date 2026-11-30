@@ -152,6 +152,14 @@ RUN set -eu; \
       '          "${pkgs.findutils}"' \
       '          "${pkgs.gnutar}"' \
       '          "${pkgs.stdenvNoCC}"' \
+      '          "${pkgs.python314}"' \
+      '          "${pkgs.uv}"' \
+      '          "${pkgs.lib.getBin pkgs.ffmpeg}"' \
+      '          "${pkgs.lib.getDev pkgs.ffmpeg}"' \
+      '          "${pkgs.fontconfig}"' \
+      '          "${pkgs.noto-fonts-cjk-sans}"' \
+      '          "${pkgs.shellcheck}"' \
+      '          "${pkgs.actionlint}"' \
       '        ]);' \
       '    in {' \
       '      packages.x86_64-linux.seed = mkSeed "x86_64-linux";' \
