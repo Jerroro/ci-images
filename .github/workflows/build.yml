@@ -208,6 +208,16 @@ jobs:
               while IFS= read -r p || [[ -n "$p" ]]; do
                 test -n "$p" && test -e "$p"
               done < "$seed_path"
+              while IFS= read -r p; do
+                case "${p##*/}" in
+                  *-ffmpeg-*-bin) "$p/bin/ffmpeg" -version ;;
+                  *-uv-[0-9]*) "$p/bin/uv" --version ;;
+                  *-noto-fonts-cjk-sans-*) test -n "$(find "$p" -type f -name "*.ttc" -print -quit)" ;;
+                esac
+              done < "$seed_path"
+              grep -q -- "-ffmpeg-.*-bin$" "$seed_path"
+              grep -q -- "-uv-[0-9]" "$seed_path"
+              grep -q -- "-noto-fonts-cjk-sans-" "$seed_path"
             '
 
       - name: Push infra-ci to GHCR
