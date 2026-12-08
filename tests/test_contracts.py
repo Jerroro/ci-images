@@ -184,6 +184,8 @@ class RepositoryContractTests(unittest.TestCase):
 
     def test_renovate_ignores_mirrored_locks_and_tracks_workflow_image_pins(self) -> None:
         cfg = json.loads((REPO_ROOT / "renovate.json").read_text(encoding="utf-8"))
+        self.assertIn(":dependencyDashboard", cfg.get("extends", []))
+        self.assertTrue({"dockerfile", "github-actions", "custom.regex"}.issubset(set(cfg.get("enabledManagers", []))))
         self.assertIn("locks/**", cfg.get("ignorePaths", []))
         custom_res = [
             re.compile(re.sub(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>", r"(?P<\1>", pat))
@@ -230,16 +232,21 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIsNotNone(
             GITHUB_RELEASE_DOWNLOAD_RE.search("curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.12/a.tar.gz")
         )
+        nix_tarball_re = re.compile(r"https?://releases\.nixos\.org/nix/nix-\S+", re.IGNORECASE)
+        # Explicit manual checksum-pinned assets that Renovate cannot re-hash.
+        manual_tarball_allowlist = frozenset({"images/infra-ci/Containerfile"})
         violations: list[str] = []
         for subdir in ("images", ".github/workflows"):
             for path in sorted((REPO_ROOT / subdir).rglob("*")):
                 if not path.is_file():
                     continue
-                rel = path.relative_to(REPO_ROOT)
+                rel = str(path.relative_to(REPO_ROOT))
                 for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                     if GITHUB_RELEASE_DOWNLOAD_RE.search(line):
                         violations.append(f"{rel}:{line_no}: ad-hoc GitHub release download URL; use multi-stage image @sha256 instead")
-        self.assertEqual(violations, [], "Ad-hoc GitHub release downloads found:\n" + "\n".join(violations))
+                    if nix_tarball_re.search(line) and rel not in manual_tarball_allowlist:
+                        violations.append(f"{rel}:{line_no}: unmanaged Nix tarball download URL outside manual allowlist")
+        self.assertEqual(violations, [], "Ad-hoc release/tarball downloads found:\n" + "\n".join(violations))
 
     def test_home_path_allowlist_rejects_suffixed_usernames_without_echoing_matches(self) -> None:
         self.assertEqual(_scan_text_for_hygiene_violations("ok.txt", "/home/runner/run.sh /home/dev/work"), [])

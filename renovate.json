@@ -1,5 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    ":dependencyDashboard"
+  ],
   "enabledManagers": ["dockerfile", "github-actions", "custom.regex"],
   "ignorePaths": ["locks/**", "tests/**"],
   "customManagers": [
