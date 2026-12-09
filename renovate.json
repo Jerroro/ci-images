@@ -40,40 +40,6 @@
       "automergeStrategy": "rebase"
     },
     {
-      "description": "Refresh agent-dev base and tool image digests weekly on Monday and automerge once offline and SSH checks pass.",
-      "matchFileNames": ["images/agent-dev/**"],
-      "matchDatasources": ["docker"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
-      "schedule": ["* 0-2 * * 1"],
-      "groupName": "agent-dev image dependencies",
-      "automerge": true,
-      "automergeType": "pr",
-      "automergeStrategy": "rebase"
-    },
-    {
-      "description": "Keep agent-dev distro and toolchain channel tags fixed (preserving Debian bookworm -> Ubuntu 24.04 libc compatibility); only refresh @sha256 digests.",
-      "matchFileNames": ["images/agent-dev/Containerfile"],
-      "matchPackageNames": [
-        "ubuntu",
-        "library/ubuntu",
-        "docker.io/library/ubuntu",
-        "python",
-        "library/python",
-        "docker.io/library/python",
-        "node",
-        "library/node",
-        "docker.io/library/node",
-        "golang",
-        "library/golang",
-        "docker.io/library/golang",
-        "rust",
-        "library/rust",
-        "docker.io/library/rust"
-      ],
-      "matchUpdateTypes": ["major", "minor", "patch", "bump", "replacement"],
-      "enabled": false
-    },
-    {
       "description": "Group GitHub Actions workflow updates weekly and require manual review before merging workflow changes.",
       "matchFileNames": [".github/workflows/**"],
       "schedule": ["* 0-2 * * 1"],

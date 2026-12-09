@@ -11,23 +11,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTAINERFILES = (
     REPO_ROOT / "images/infra-ci/Containerfile",
     REPO_ROOT / "images/mihomo-ci/Containerfile",
-    REPO_ROOT / "images/agent-dev/Containerfile",
 )
 EXPECTED_IGNORE_RULES: dict[str, list[str]] = {
     "images/infra-ci": ["*", "**", "!Containerfile"],
     "images/mihomo-ci": ["*", "**", "!Containerfile"],
-    "images/agent-dev": [
-        "*",
-        "**",
-        "!Containerfile",
-        "!sshd_config",
-        "!scripts/",
-        "scripts/**",
-        "!scripts/entrypoint.sh",
-        "!scripts/smoke.sh",
-        "!scripts/versions.py",
-        "!scripts/configure-environment.py",
-    ],
 }
 
 HOME_PATH_RE = re.compile(r"/home/([A-Za-z0-9._-]+)")
@@ -67,7 +54,7 @@ FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Hardcoded proxy URL", re.compile(r"(?:http|https|all)_proxy\s*=\s*['\"]?https?://", re.IGNORECASE)),
     ("Foreign Jerroro GitHub repo", re.compile(r"github\.com/Jerroro/(?!ci-images\b)[A-Za-z0-9._-]+", re.IGNORECASE)),
     ("Foreign Jerroro repo shorthand", re.compile(r"(?<!users/)\bJerroro/(?!ci-images\b)[A-Za-z0-9._-]+")),
-    ("Foreign GHCR image", re.compile(r"ghcr\.io/jerroro/(?!(?:infra-ci|mihomo-ci|agent-dev|\$\{pkg\})\b)[A-Za-z0-9._-]+", re.IGNORECASE)),
+    ("Foreign GHCR image", re.compile(r"ghcr\.io/jerroro/(?!(?:infra-ci|mihomo-ci|\$\{pkg\})\b)[A-Za-z0-9._-]+", re.IGNORECASE)),
     ("GitHub classic PAT", re.compile(r"\bgh[pou]_[A-Za-z0-9]{20,}\b")),
     ("GitHub fine-grained PAT", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
     ("Age private key", re.compile(r"AGE-SECRET-KEY-")),
