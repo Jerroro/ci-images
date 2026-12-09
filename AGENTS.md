@@ -1,10 +1,10 @@
 # ci-images Agent Guidelines
 
-Public repository that builds, smoke-tests, and publishes zero-secret container images (`ghcr.io/jerroro/{infra-ci,mihomo-ci,agent-dev}`) and Fedora `noarch` RPM packages (`mihomo-desk`) on `ubuntu-24.04` runners.
+Public repository that builds, smoke-tests, and publishes zero-secret container images (`ghcr.io/jerroro/{infra-ci,mihomo-ci}`) and Fedora `noarch` RPM packages (`mihomo-desk`) on `ubuntu-24.04` runners.
 
 ## Repository Layout
 
-- `images/{infra-ci,mihomo-ci,agent-dev}/`: `Containerfile`, provisioning scripts, and strict `.dockerignore` / `.containerignore` allowlists.
+- `images/{infra-ci,mihomo-ci}/`: `Containerfile`, provisioning scripts, and strict `.dockerignore` / `.containerignore` allowlists.
 - `locks/infra/` & `locks/mihomo/`: Mirrored public dependency lockfiles synced from downstream repositories to pre-bake offline caches.
 - `packages/mihomo-desk/`: Standalone Mihomo desktop manager CLI, systemd units, bundled DNF repo definition, asset manifest, Fedora `noarch` RPM spec/build script, and black-box `pytest` suite.
 - `tests/test_contracts.py`: Static contract, allowlist parity, geodata manifest parity, and leak checks.
@@ -14,7 +14,7 @@ Public repository that builds, smoke-tests, and publishes zero-secret container 
 
 ```bash
 python3 -m unittest discover -s tests -v
-shellcheck images/*/*.sh images/agent-dev/scripts/*.sh packages/mihomo-desk/*.sh
+shellcheck images/*/*.sh packages/mihomo-desk/*.sh
 actionlint .github/workflows/*.yml
 hadolint images/*/Containerfile
 ```

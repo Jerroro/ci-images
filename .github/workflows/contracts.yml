@@ -40,14 +40,11 @@ jobs:
           shellcheck \
             images/infra-ci/provision.sh \
             images/mihomo-ci/provision.sh \
-            images/agent-dev/build.sh \
-            images/agent-dev/scripts/*.sh \
             packages/mihomo-desk/*.sh
           actionlint
           hadolint --ignore DL3008 \
             images/infra-ci/Containerfile \
-            images/mihomo-ci/Containerfile \
-            images/agent-dev/Containerfile
+            images/mihomo-ci/Containerfile
 
       - name: Run repository contract tests
         run: python3 -m unittest discover -s tests -v
